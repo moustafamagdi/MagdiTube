@@ -66,7 +66,7 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
    public void onSkipToPrevious(){skip(false);}
    public void onPlayFromMediaId(String id,Bundle extras){if(CURRENT.equals(id))command(true);}
   });
-  setSessionToken(session.getSessionToken());session.setActive(true);Diagnostics.event("Media card observation=session-active");publish();Diagnostics.event("Media card service connected; no additional audio focus requested");
+  setSessionToken(session.getSessionToken());publish();Diagnostics.event("Media card service connected; no additional audio focus requested");
  }
  private boolean ar(){return getResources().getConfiguration().getLocales().get(0).getLanguage().equals("ar");}
  @Override public BrowserRoot onGetRoot(String pkg,int uid,Bundle hints){
@@ -76,7 +76,7 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
   Diagnostics.event("Media card browser accepted");return new BrowserRoot(ROOT,null);
  }
  @Override public void onLoadChildren(String parent,Result<List<MediaBrowserCompat.MediaItem>> result){
-  if(!ROOT.equals(parent)){result.sendResult(Collections.emptyList());return;}
+  if(!ROOT.equals(parent)||!available){result.sendResult(Collections.emptyList());return;}
   MediaDescriptionCompat description=new MediaDescriptionCompat.Builder().setMediaId(CURRENT).setTitle(publishedTitle).setIconUri(artworkUri()).setSubtitle(publishedAuthor).build();
   result.sendResult(Collections.singletonList(new MediaBrowserCompat.MediaItem(description,available?MediaBrowserCompat.MediaItem.FLAG_PLAYABLE:0)));
  }
@@ -87,7 +87,7 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
   String title=details!=null&&!details.title.isEmpty()?details.title:(ar()?"صوت الفيديو الحالي":"Current video audio");
   String author=details!=null&&!details.author.isEmpty()?details.author:now?"MM Tube":(ar()?"اختر فيديو في MM Tube أولًا":"Choose a video in MM Tube first");
   String icon=artworkUri().toString();boolean changed=!metadataPublished||now!=available||!icon.equals(publishedArtwork)||!title.equals(publishedTitle)||!author.equals(publishedAuthor);
-  if(changed){metadataPublished=true;publishedArtwork=icon;publishedTitle=title;publishedAuthor=author;session.setMetadata(new MediaMetadataCompat.Builder().putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,CURRENT).putString(MediaMetadataCompat.METADATA_KEY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_ARTIST,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ART_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI,icon).build());}
+  if(changed){metadataPublished=true;publishedArtwork=icon;publishedTitle=title;publishedAuthor=author;session.setMetadata(now?new MediaMetadataCompat.Builder().putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,CURRENT).putString(MediaMetadataCompat.METADATA_KEY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_ARTIST,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ART_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI,icon).build():null);}
   long actions=0;if(now){if(CarController.can("play"))actions|=PlaybackStateCompat.ACTION_PLAY|PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID;if(CarController.can("pause"))actions|=PlaybackStateCompat.ACTION_PAUSE;if(actions!=0)actions|=PlaybackStateCompat.ACTION_PLAY_PAUSE;actions|=PlaybackStateCompat.ACTION_STOP;}
   if(details!=null){if(details.next&&CarController.can("next"))actions|=PlaybackStateCompat.ACTION_SKIP_TO_NEXT;if(details.previous&&CarController.can("previous"))actions|=PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS;}
   long elapsed=android.os.SystemClock.elapsedRealtime();String phase=CarController.state().optString("phase");int playback=!now?PlaybackStateCompat.STATE_NONE:"buffering".equals(phase)?PlaybackStateCompat.STATE_BUFFERING:"ended".equals(phase)?PlaybackStateCompat.STATE_STOPPED:state.playing?PlaybackStateCompat.STATE_PLAYING:PlaybackStateCompat.STATE_PAUSED;
@@ -98,6 +98,8 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
    session.setPlaybackState(new PlaybackStateCompat.Builder().setActions(actions).setState(playback,position,now&&state.playing?1f:0f).build());
    lastActions=actions;lastPlaybackState=playback;lastPosition=position;statePublishedAt=elapsed;lastStateTarget=new WeakReference<>(selected.get());
   }
+  // Browser connections alone must not claim media controls; paused content still can.
+  if(session.isActive()!=now){session.setActive(now);Diagnostics.event("Media card observation="+(now?"session-active":"session-inactive"));}
   available=now;if(changed)notifyChildrenChanged(ROOT);
  }
  private android.net.Uri artworkUri(){return artwork!=null?artwork:android.net.Uri.parse("android.resource://"+getPackageName()+"/drawable/ic_tube");}
