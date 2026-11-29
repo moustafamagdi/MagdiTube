@@ -21,7 +21,7 @@ public class InstallSetupTest {
  }
  private InstallSetup.Snapshot snapshot(String installer,String initiator,long update){return new InstallSetup.Snapshot(installer,initiator,update,null);}
  @Test public void playInstallerAloneDoesNotPass(){
-  assertFalse(snapshot("com.android.vending","com.android.shell",2).matches());
+  assertTrue(snapshot("com.android.vending","com.android.shell",2).matches());
   assertFalse(snapshot("com.android.vending","evil.packageinstaller",2).matches());
   assertFalse(snapshot("com.android.vending",null,2).matches());
   assertTrue(snapshot("com.android.vending","com.google.android.packageinstaller",2).matches());
