@@ -21,11 +21,14 @@ public class MediaCardTest {
   static android.media.session.PlaybackState published;
   static android.media.MediaMetadata metadata;
   static int stateWrites;
+  static boolean active;
+  @org.robolectric.annotation.Implementation protected void setActive(boolean value){active=value;}
+  @org.robolectric.annotation.Implementation protected boolean isActive(){return active;}
   @org.robolectric.annotation.Implementation protected void setMetadata(android.media.MediaMetadata value){metadata=value;}
   @org.robolectric.annotation.Implementation protected void setPlaybackState(android.media.session.PlaybackState state){published=state;stateWrites++;}
  }
  private Activity activity;private TubeView car,phone;private MediaCardService service;
- @Before public void setup(){activity=Robolectric.buildActivity(Activity.class).setup().get();car=new TubeView(new ContextThemeWrapper(activity,android.R.style.Theme_Material_NoActionBar));phone=new TubeView(activity);car.resume();CarController.ready(car);service=Robolectric.buildService(MediaCardService.class).create().get();}
+ @Before public void setup(){CapturedSession.active=false;activity=Robolectric.buildActivity(Activity.class).setup().get();car=new TubeView(new ContextThemeWrapper(activity,android.R.style.Theme_Material_NoActionBar));phone=new TubeView(activity);car.resume();CarController.ready(car);service=Robolectric.buildService(MediaCardService.class).create().get();}
  @After public void cleanup(){service.onDestroy();car.close();phone.close();activity.finish();}
  private org.robolectric.shadows.ShadowWebView web(TubeView view)throws Exception{java.lang.reflect.Field f=TubeView.class.getDeclaredField("web");f.setAccessible(true);return shadowOf((WebView)f.get(view));}
  private void observe(TubeView view,boolean playing,boolean muted,boolean ready,long time){observe(view,playing,muted,ready,time,null);}
@@ -58,6 +61,32 @@ public class MediaCardTest {
  @Test public void noVideoOrDestroyedTargetDoesNotAdvertisePlayableState()throws Exception{
   String before=web(car).getLastEvaluatedJavascript();service.command(true);assertEquals(before,web(car).getLastEvaluatedJavascript());assertEquals(PlaybackStateCompat.STATE_NONE,state().getState());
   observe(car,true,false,true,5000);MediaCardService.forget(car);assertNull(MediaCardService.target());assertEquals(0,state().getActions());
+ }
+ @Test public void browserConnectionWithoutContentStaysInactive(){
+  assertNotNull(service.getSessionToken());
+  assertNotNull(service.onGetRoot(activity.getPackageName(),android.os.Process.myUid(),null));
+  assertFalse(CapturedSession.active);
+  assertEquals(PlaybackStateCompat.STATE_NONE,state().getState());assertNull(CapturedSession.metadata);
+ }
+ @Test public void playingAndPausedContentStayActiveUntilForgotten(){
+  observe(car,true,false,true,5000);assertTrue(CapturedSession.active);
+  observe(car,false,false,true,5000);assertTrue(CapturedSession.active);
+  assertEquals(PlaybackStateCompat.STATE_PAUSED,state().getState());
+  MediaCardService.forget(car);assertFalse(CapturedSession.active);
+  assertNull(CapturedSession.metadata);assertEquals(0,state().getActions());
+ }
+ @Test public void coveredCarKeepsPlayingAndPausedTransportControls(){
+  observe(car,true,false,true,5000);car.cover();
+  assertTrue(CapturedSession.active);assertTrue(MediaCardService.retains(car));
+  observe(car,true,false,true,6000);assertTrue(CapturedSession.active);
+  assertEquals(PlaybackStateCompat.STATE_PLAYING,state().getState());
+  observe(car,false,false,true,6000);assertTrue(CapturedSession.active);
+  assertEquals(PlaybackStateCompat.STATE_PAUSED,state().getState());
+ }
+ @Test public void losingVideoDeactivatesAndNewContentReactivates(){
+  observe(car,true,false,true,5000);assertTrue(CapturedSession.active);
+  observe(car,false,false,false,0);assertFalse(CapturedSession.active);assertNull(CapturedSession.metadata);
+  observe(car,true,false,true,6000);assertTrue(CapturedSession.active);
  }
  @Test public void browserRejectsUntrustedCaller(){assertNull(service.onGetRoot("attacker",123456,null));assertNull(service.onGetRoot("com.google.android.projection.gearhead",123456,null));assertNotNull(service.onGetRoot(activity.getPackageName(),android.os.Process.myUid(),null));}
  private static final String FIRST="abcdefghijk",SECOND="12345678901";
