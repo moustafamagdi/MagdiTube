@@ -60,6 +60,12 @@ public final class TubeView extends LinearLayout implements CarController.Player
   // Release the outstanding slot even if the connection was not ready when sampled.
   sampleInFlight=false;return CarController.accepts(this,epoch,request);
  }
+ private String lastAudioObservation="";
+ private void observeAudio(boolean playing,boolean muted){try{
+  android.media.AudioManager audio=getContext().getSystemService(android.media.AudioManager.class);
+  String value="Audio observation muted="+muted+" playing="+playing+" foreground="+PlaybackService.active()+" mode="+audio.getMode()+" volume="+audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+  if(!value.equals(lastAudioObservation)){lastAudioObservation=value;Diagnostics.event(value);PowerDiagnostics.snapshot(getContext());}
+ }catch(RuntimeException ignored){/* Diagnostics must not interrupt playback. */}}
  private void controllerObservation(String result){
   if(result.equals(controllerObservation))return;controllerObservation=result;
   Diagnostics.event("Controller observation="+result); // No content, identifiers or tokens.
@@ -106,12 +112,13 @@ public final class TubeView extends LinearLayout implements CarController.Player
      if(control.optBoolean("inlineExit")&&controllerFullscreenRequested)hideControllerFullscreen();
 
      updateFitControl(control.optBoolean("fill"));
-     if(result.equals("current-loading")||control.optBoolean("error")||!control.optBoolean("hasVideo")||control.optInt("ready")==0){clearPlaybackConsumers();return;}
+     if(result.equals("current-loading")||control.optBoolean("error")||!control.optBoolean("hasVideo")||control.optInt("ready")==0){MediaCardService.forget(TubeView.this);PlaybackCoordinator.observe(TubeView.this,false);if(control.optBoolean("error"))PlaybackService.release(TubeView.this);else PlaybackService.idle(TubeView.this);return;}
      if(startFullscreen.shouldStart(StartFullscreen.enabled(getContext()),active&&!covered&&!phoneSuppressed&&searchPanel==null,control)&&fullscreen==null&&!controllerFullscreenRequested)toggleControllerFullscreen();
      if(!state.optBoolean("resumeWanted")||state.optBoolean("playing")&&!interruption)pendingResume=false;
      MediaCardService.observe(TubeView.this,state.optBoolean("playing"),state.optBoolean("muted"),state.optInt("ready")>0,state.optLong("time")*1000,ThumbnailCache.Art.parse(state.optJSONObject("artwork")));
      state.remove("artwork"); // Never include thumbnail URLs or video IDs in diagnostics.
-     if(state.optBoolean("playing")&&background)PlaybackService.keep(TubeView.this);else if(!pendingResume&&!interruption)PlaybackService.idle(TubeView.this);
+     if(state.optBoolean("playing")&&background)PlaybackService.keep(TubeView.this);else if(background&&(pendingResume||interruption||control.optBoolean("buffering")&&!control.optBoolean("paused")))PlaybackService.waiting(TubeView.this);else PlaybackService.idle(TubeView.this);
+     observeAudio(state.optBoolean("playing"),state.optBoolean("muted"));
      PlaybackCoordinator.observe(TubeView.this,state.optBoolean("playing")&&!state.optBoolean("muted")&&state.optInt("ready")>0);
      if(phoneSuppressed)return;
      if((covered||!active)&&getParent()==null&&!state.optBoolean("playing")&&!MediaCardService.retains(TubeView.this)){if(detachedIdleSince==0)detachedIdleSince=android.os.SystemClock.elapsedRealtime();if(android.os.SystemClock.elapsedRealtime()-detachedIdleSince>300000)CarPlaybackSession.stopDetached();}else detachedIdleSince=0;
@@ -171,7 +178,7 @@ public final class TubeView extends LinearLayout implements CarController.Player
  if(auth&&!phone){Toast.makeText(c,ar?"سجّل الدخول من MM Tube على الموبايل ثم اضغط تحديث":"Sign in using MM Tube on your phone, then Reload",Toast.LENGTH_LONG).show();Diagnostics.event("Phone sign-in required");return true;}
  boolean block=!allowed(uri)&&!(phone&&auth);
  if(block&&r.isForMainFrame()){String scheme=uri.getScheme();String target=(scheme==null?"none":scheme)+"://"+(host==null?"none":host);target=target.replaceAll("[^a-zA-Z0-9.:/_-]","?");if(target.length()>160)target=target.substring(0,160);Diagnostics.event("Blocked navigation target="+target);status.setText((ar?"رابط غير مدعوم: ":"Unsupported link: ")+target+(ar?" — جرّب اشتراكاتي أو صدّر اللوج":" — try Subscriptions or export log"));setContentVisibility(status,VISIBLE);CookiePersistence.request();}return block;
- } public void onPageStarted(WebView v,String u,android.graphics.Bitmap icon){invalidateSample();if(!phone){hideControllerFullscreen();CarController.navigating(TubeView.this);clearPlaybackConsumers();}phoneSequence=0;accountPage=!allowed(Uri.parse(u));MediaCardService.clearArtwork(TubeView.this);if(accountPage)PlaybackService.release(TubeView.this);setContentVisibility(status,GONE);Diagnostics.event(accountPage?"Account page started":"Page load started");}
+ } public void onPageStarted(WebView v,String u,android.graphics.Bitmap icon){invalidateSample();if(!phone){hideControllerFullscreen();CarController.navigating(TubeView.this);clearPlaybackConsumers();}phoneSequence=0;accountPage=!allowed(Uri.parse(u));MediaCardService.clearArtwork(TubeView.this);if(accountPage)PlaybackService.release(TubeView.this);else if(background&&!selectionToken.isEmpty())PlaybackService.prepare(TubeView.this);setContentVisibility(status,GONE);Diagnostics.event(accountPage?"Account page started":"Page load started");}
  public void onPageFinished(WebView v,String u){
   if(closed)return;back.setEnabled(v.canGoBack()||fullscreen!=null);CookiePersistence.request();
   if(phone){web.evaluateJavascript("window.__magdiPhoneEpoch="+CarController.epoch(),null);Diagnostics.event("Controller browsing loaded; car authentication not verified");return;}
@@ -239,12 +246,13 @@ public final class TubeView extends LinearLayout implements CarController.Player
  public void cancelController(){selectionToken="";selectedId="";CarDocumentLease.install(web,"");invalidateSample();pendingResume=false;resumeCommandGeneration++;nativeMute(true);web.stopLoading();web.evaluateJavascript("window.__magdiCar?.cancel();window.__magdiPlayback?.stop();document.querySelectorAll('video,audio').forEach(v=>v.pause())",null);clearPlaybackConsumers();hideFullscreen();hideControllerFullscreen();web.loadUrl("about:blank");MediaCardService.forget(this);PlaybackService.release(this);}
  public void stopController(){cancelController();if(carAvailable())web.loadUrl("https://m.youtube.com/");}
  public void selectController(VideoSelection video,long epoch,long request){
-  cancelController();selectionEpoch=epoch;selectionRequest=request;selectedId=video.id;selectionToken=epoch+"_"+request;if(!CarDocumentLease.install(web,selectionToken)||!ControllerCookies.toCar()){CarController.failed(this,epoch,request);return;}CookiePersistence.request();
+  cancelController();selectionEpoch=epoch;selectionRequest=request;selectedId=video.id;selectionToken=epoch+"_"+request;if(!CarDocumentLease.install(web,selectionToken)||!ControllerCookies.toCar()){CarController.failed(this,epoch,request);return;}CookiePersistence.request();if(background)PlaybackService.prepare(this);
   timer.postDelayed(()->{if(!CarController.accepts(this,epoch,request)||closed||!active)return;CarController.loading(this,epoch,request);web.loadUrl(video.url);},150);
   timer.postDelayed(()->{if(!CarController.accepts(this,epoch,request))return;String phase=CarController.state().optString("phase");if(phase.equals("sending")||phase.equals("loading"))CarController.failed(this,epoch,request);},30000);
  }
  public void commandController(String action,double value,long epoch,long request){
   if(!carAvailable()||!CarController.accepts(this,epoch,request)||!CarController.can(action))return;
+  if(background&&("play".equals(action)||"next".equals(action)||"previous".equals(action)))PlaybackService.prepare(this);if("pause".equals(action))PlaybackService.release(this);
   if("pause".equals(action)||"play".equals(action)||"next".equals(action)||"previous".equals(action)){resumeCommandGeneration++;pendingResume=false;}
   if("fullscreen".equals(action)){startFullscreen.manual(CarController.state().optJSONObject("playback"));toggleControllerFullscreen();return;}
   if("fill".equals(action)){ownedScript("return c.setFill("+(value==1)+",t,d,id,g);",result->Diagnostics.event("Fullscreen picture mode="+(value==1?"fill":"full-picture")+" result="+("true".equals(result)?"applied":"rejected")));return;}
@@ -317,7 +325,7 @@ public final class TubeView extends LinearLayout implements CarController.Player
   if(phone||!carAvailable()||closed||accountPage||!background||phoneSuppressed||!pendingResume||!CarController.fresh())return;
   android.media.AudioManager audio=(android.media.AudioManager)getContext().getSystemService(Context.AUDIO_SERVICE);
   if(audio.getMode()!=android.media.AudioManager.MODE_NORMAL||audio.isMusicActive()){Diagnostics.event("Resume deferred; audio is occupied");return;}
-  if(callResumeUntil==0)pendingResume=false;
+  PlaybackService.prepare(this);if(callResumeUntil==0)pendingResume=false;
   ownedScript("return window.__magdiPlayback?window.__magdiPlayback.resume():'not-ready';",value->{if("\"already-playing\"".equals(value))pendingResume=false;Diagnostics.event("Resume request evaluated; playback result follows in observed state");});
  }
  void prepareDetach(){pause();hideFullscreen();hideSearch();}
