@@ -62,6 +62,11 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
    public void onPlay(){command(true);}
    public void onPause(){command(false);}
    public void onStop(){CarController.stop(CarController.epoch());}
+   public void onFastForward(){step("forward");}
+   public void onRewind(){step("rewind");}
+   private void step(String action){
+    if(CarController.can(action))CarController.command(action,0,CarController.epoch(),CarController.request(),CarController.owner());
+   }
    public void onSkipToNext(){skip(true);}
    public void onSkipToPrevious(){skip(false);}
    public void onPlayFromMediaId(String id,Bundle extras){if(CURRENT.equals(id))command(true);}
@@ -89,6 +94,7 @@ public final class MediaCardService extends MediaBrowserServiceCompat {
   String icon=artworkUri().toString();boolean changed=!metadataPublished||now!=available||!icon.equals(publishedArtwork)||!title.equals(publishedTitle)||!author.equals(publishedAuthor);
   if(changed){metadataPublished=true;publishedArtwork=icon;publishedTitle=title;publishedAuthor=author;session.setMetadata(now?new MediaMetadataCompat.Builder().putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,CURRENT).putString(MediaMetadataCompat.METADATA_KEY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,title).putString(MediaMetadataCompat.METADATA_KEY_ARTIST,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,author).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ART_URI,icon).putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI,icon).build():null);}
   long actions=0;if(now){if(CarController.can("play"))actions|=PlaybackStateCompat.ACTION_PLAY|PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID;if(CarController.can("pause"))actions|=PlaybackStateCompat.ACTION_PAUSE;if(actions!=0)actions|=PlaybackStateCompat.ACTION_PLAY_PAUSE;actions|=PlaybackStateCompat.ACTION_STOP;}
+  if(now&&CarController.can("forward"))actions|=PlaybackStateCompat.ACTION_FAST_FORWARD|PlaybackStateCompat.ACTION_REWIND;
   if(details!=null){if(details.next&&CarController.can("next"))actions|=PlaybackStateCompat.ACTION_SKIP_TO_NEXT;if(details.previous&&CarController.can("previous"))actions|=PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS;}
   long elapsed=android.os.SystemClock.elapsedRealtime();String phase=CarController.state().optString("phase");int playback=!now?PlaybackStateCompat.STATE_NONE:"buffering".equals(phase)?PlaybackStateCompat.STATE_BUFFERING:"ended".equals(phase)?PlaybackStateCompat.STATE_STOPPED:state.playing?PlaybackStateCompat.STATE_PLAYING:PlaybackStateCompat.STATE_PAUSED;
   long position=now?state.position:0,expected=lastPosition+(lastPlaybackState==PlaybackStateCompat.STATE_PLAYING?elapsed-statePublishedAt:0);

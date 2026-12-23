@@ -74,7 +74,7 @@
    const v=video();if(!v||v.error||!v.readyState)return false;
    if(action==='pause'){wanted=null;window.__magdiPlayback?.stop();v.pause();}
    else if(action==='play'){if(v.ended){if(!Number.isFinite(v.duration)||!v.seekable.length||v.seekable.start(0)>0)return false;v.currentTime=0;}window.__magdiAudio?.prepare(v);v.play().catch(()=>{});}
-   else if(['seek','forward','rewind'].includes(action)){if(!Number.isFinite(value)||!v.seekable.length)return false;const next=action==='seek'?value:v.currentTime+(action==='forward'?10:-10);v.currentTime=Math.min(v.seekable.end(v.seekable.length-1),Math.max(v.seekable.start(0),next));}
+   else if(['seek','forward','rewind'].includes(action)){if(!Number.isFinite(value)||!v.seekable.length)return false;const next=action==='seek'?value:v.currentTime+(action==='forward'?1:-1)*([5,15,30].includes(value)?value:10);v.currentTime=Math.min(v.seekable.end(v.seekable.length-1),Math.max(v.seekable.start(0),next));}
    else if(action==='next'||action==='previous')return window.__magdiTransport?.skip(id,action==='next')==='requested';
    else return false;
    return true;
